@@ -31,9 +31,9 @@ button{border:0;border-radius:10px;padding:11px 14px;font:650 .9rem system-ui;cu
 <div><label>Vencimento (dia)</label><input id="bDay" type="number" min="1" max="31" placeholder="Ex.: 10"></div>
 <div><label>Cartão / categoria</label><select id="bGroup"></select></div>
 <div class="full"><label style="display:flex;align-items:center;gap:8px"><input id="bIsInst" type="checkbox" style="width:auto"> É parcelado?</label></div><div id="instFields" class="grid full" hidden><div><label>Parcela atual</label><input id="bInstCur" type="number" min="1" value="1"></div><div><label>Total de parcelas</label><input id="bInstTotal" type="number" min="2" placeholder="Ex.: 10"></div></div>
-<div class="full actions"><button class="primary">Adicionar despesa</button></div></form></section>
-<section id="incomesPanel" class="card" hidden><h2>Receitas do mês</h2><div id="incomeList"></div><h2 style="margin-top:17px">Adicionar receita</h2><form id="incomeForm" class="grid"><div class="full"><label>Descrição</label><input id="iName" required placeholder="Ex.: Salário"></div><div><label>Valor (R$)</label><input id="iValue" type="number" min=".01" step=".01" required></div><div style="display:flex;align-items:end;gap:7px"><label style="display:flex;align-items:center;gap:7px;margin:0 0 10px"><input id="iCounts" type="checkbox" checked style="width:auto"> Conta no saldo</label></div><div class="full actions"><button class="primary">Adicionar receita</button></div></form><p class="notice">Marque “Conta no saldo” para incluir a entrada no cálculo. Ex.: cofrinho pode ficar desmarcado se for apenas uma reserva.</p></section>
-<section id="cardsPanel" class="card" hidden><h2>Cartões cadastrados</h2><div id="cardList"></div><h2 style="margin-top:17px">Adicionar cartão</h2><form id="cardForm" class="grid"><div class="full"><label>Nome do cartão</label><input id="cName" required placeholder="Ex.: Cartão Banco X"></div><div class="full actions"><button class="primary">Adicionar cartão</button></div></form><p class="notice">As despesas vinculadas a um cartão aparecem identificadas na lista de despesas.</p></section>
+<div class="full actions"><button class="primary" id="billSubmit">Adicionar despesa</button><button type="button" class="soft tiny" id="billCancel" hidden>Cancelar edição</button></div></form></section>
+<section id="incomesPanel" class="card" hidden><h2>Receitas do mês</h2><div id="incomeList"></div><h2 style="margin-top:17px">Adicionar receita</h2><form id="incomeForm" class="grid"><div class="full"><label>Descrição</label><input id="iName" required placeholder="Ex.: Salário"></div><div><label>Valor (R$)</label><input id="iValue" type="number" min=".01" step=".01" required></div><div style="display:flex;align-items:end;gap:7px"><label style="display:flex;align-items:center;gap:7px;margin:0 0 10px"><input id="iCounts" type="checkbox" checked style="width:auto"> Conta no saldo</label></div><div class="full actions"><button class="primary" id="incomeSubmit">Adicionar receita</button><button type="button" class="soft tiny" id="incomeCancel" hidden>Cancelar edição</button></div></form><p class="notice">Marque “Conta no saldo” para incluir a entrada no cálculo. Ex.: cofrinho pode ficar desmarcado se for apenas uma reserva.</p></section>
+<section id="cardsPanel" class="card" hidden><h2>Cartões cadastrados</h2><div id="cardList"></div><h2 style="margin-top:17px">Adicionar cartão</h2><form id="cardForm" class="grid"><div class="full"><label>Nome do cartão</label><input id="cName" required placeholder="Ex.: Cartão Banco X"></div><div class="full actions"><button class="primary" id="cardSubmit">Adicionar cartão</button><button type="button" class="soft tiny" id="cardCancel" hidden>Cancelar edição</button></div></form><p class="notice">As despesas vinculadas a um cartão aparecem identificadas na lista de despesas.</p></section>
 <section class="card"><div class="actions"><button class="soft" id="copy">Copiar resumo do mês</button><button class="soft" id="export">Exportar backup (JSON)</button><label class="soft" style="cursor:pointer">Importar backup <input id="import" type="file" accept="application/json" hidden></label><button class="primary" id="installApp" hidden>Instalar app</button></div><p class="notice">Os dados são guardados no armazenamento local deste navegador. Exporte um backup para não perder seus registros ao trocar de aparelho ou navegador.</p></section>
 <footer class="notice" style="text-align:center;padding:8px">Controle financeiro pessoal • Funciona offline depois de baixado</footer>
 </main>
@@ -45,8 +45,9 @@ try { localStorage.removeItem(LEGACY_STORAGE); } catch(e) {}
 try{state=JSON.parse(localStorage.getItem(STORAGE))}catch(e){}
 if(!state||!state.months||!Array.isArray(state.cards))state={cards:[],months:{}};
 if(!state.cards)state.cards=[];
+Object.values(state.months).forEach(m=>{if(!m||typeof m!=='object')return;if(!Array.isArray(m.incomes))m.incomes=[];if(!Array.isArray(m.bills))m.bills=[];});
 const $=id=>document.getElementById(id), money=n=>Number(n||0).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
-let activeTab='bills';
+let activeTab='bills',editingBillId=null,editingIncomeId=null,editingCardId=null;
 function monthKey(){return $('month').value}
 function monthData(){let k=monthKey();if(!state.months[k])state.months[k]={incomes:[],bills:[]};return state.months[k]}
 function save(){localStorage.setItem(STORAGE,JSON.stringify(state))}
@@ -57,23 +58,35 @@ function render(){
  $('balance').textContent=money(income-expense);$('incomeTotal').textContent=money(income);$('expenseTotal').textContent=money(expense);$('openTotal').textContent=money(open);
  $('billCount').textContent=d.bills.length+' itens';
  $('bGroup').innerHTML='<option value="">Sem cartão / conta fixa</option>'+state.cards.map(c=>`<option value="${esc(c.id)}">${esc(c.title)}</option>`).join('');
- $('billList').innerHTML=d.bills.length?d.bills.map(b=>`<div class="item"><input class="check" type="checkbox" data-paid="${esc(b.id)}" ${b.paid?'checked':''} title="Marcar como paga"><div class="itemMain"><div class="itemName">${esc(b.name)}${b.inst?` <span class="pill">${b.inst.cur}/${b.inst.total}</span>`:''}</div><div class="meta">${b.day?'Vencimento dia '+b.day+' · ':''}${esc(cardName(b.group))}</div></div><div class="amount">${money(b.value)}</div><button class="danger tiny" data-delbill="${esc(b.id)}">Excluir</button></div>`).join(''):'<div class="empty">Nenhuma despesa cadastrada neste mês.</div>';
- $('incomeList').innerHTML=d.incomes.length?d.incomes.map(x=>`<div class="item"><div class="itemMain"><div class="itemName">${esc(x.name)} ${x.counts?'<span class="pill paid">Conta no saldo</span>':'<span class="pill">Reserva / não conta</span>'}</div></div><div class="amount">${money(x.value)}</div><button class="danger tiny" data-delincome="${esc(x.id)}">Excluir</button></div>`).join(''):'<div class="empty">Nenhuma receita cadastrada.</div>';
- $('cardList').innerHTML=state.cards.map(c=>{let sum=d.bills.filter(b=>b.group===c.id).reduce((s,b)=>s+ +b.value,0);return `<div class="item"><div class="itemMain"><div class="itemName">${esc(c.title)}</div><div class="meta">Despesas neste mês: ${money(sum)}</div></div></div>`}).join('');
+ $('billList').innerHTML=d.bills.length?d.bills.map(b=>`<div class="item"><input class="check" type="checkbox" data-paid="${esc(b.id)}" ${b.paid?'checked':''} title="Marcar como paga"><div class="itemMain"><div class="itemName">${esc(b.name)}${b.inst?` <span class="pill">${b.inst.cur}/${b.inst.total}</span>`:''}</div><div class="meta">${b.day?'Vencimento dia '+b.day+' · ':''}${esc(cardName(b.group))}</div></div><div class="amount">${money(b.value)}</div><button class="soft tiny" data-editbill="${esc(b.id)}">Editar</button><button class="danger tiny" data-delbill="${esc(b.id)}">Excluir</button></div>`).join(''):'<div class="empty">Nenhuma despesa cadastrada neste mês.</div>';
+ $('incomeList').innerHTML=d.incomes.length?d.incomes.map(x=>`<div class="item"><div class="itemMain"><div class="itemName">${esc(x.name)} ${x.counts?'<span class="pill paid">Conta no saldo</span>':'<span class="pill">Reserva / não conta</span>'}</div></div><div class="amount">${money(x.value)}</div><button class="soft tiny" data-editincome="${esc(x.id)}">Editar</button><button class="danger tiny" data-delincome="${esc(x.id)}">Excluir</button></div>`).join(''):'<div class="empty">Nenhuma receita cadastrada.</div>';
+ $('cardList').innerHTML=state.cards.map(c=>{let sum=d.bills.filter(b=>b.group===c.id).reduce((s,b)=>s+ +b.value,0);return `<div class="item"><div class="itemMain"><div class="itemName">${esc(c.title)}</div><div class="meta">Despesas neste mês: ${money(sum)}</div></div><button class="soft tiny" data-editcard="${esc(c.id)}">Editar</button><button class="danger tiny" data-delcard="${esc(c.id)}">Excluir</button></div>`}).join('');
  document.querySelectorAll('[data-paid]').forEach(el=>el.onchange=()=>{let b=d.bills.find(x=>x.id===el.dataset.paid);if(b){b.paid=el.checked;save();render()}});
  document.querySelectorAll('[data-delbill]').forEach(el=>el.onclick=()=>{if(confirm('Excluir esta despesa?')){d.bills=d.bills.filter(x=>x.id!==el.dataset.delbill);save();render()}});
  document.querySelectorAll('[data-delincome]').forEach(el=>el.onclick=()=>{if(confirm('Excluir esta receita?')){d.incomes=d.incomes.filter(x=>x.id!==el.dataset.delincome);save();render()}});
+ document.querySelectorAll('[data-editbill]').forEach(el=>el.onclick=()=>{let b=d.bills.find(x=>x.id===el.dataset.editbill);if(!b)return;editingBillId=b.id;$('bName').value=b.name;$('bValue').value=b.value;$('bDay').value=b.day||'';$('bGroup').value=b.group||'';$('bIsInst').checked=!!b.inst;$('instFields').hidden=!b.inst;if(b.inst){$('bInstCur').value=b.inst.cur;$('bInstTotal').value=b.inst.total}$('billSubmit').textContent='Salvar alteração';$('billCancel').hidden=false;tab('bills');$('billForm').scrollIntoView({behavior:'smooth'})});
+ document.querySelectorAll('[data-editincome]').forEach(el=>el.onclick=()=>{let x=d.incomes.find(y=>y.id===el.dataset.editincome);if(!x)return;editingIncomeId=x.id;$('iName').value=x.name;$('iValue').value=x.value;$('iCounts').checked=!!x.counts;$('incomeSubmit').textContent='Salvar alteração';$('incomeCancel').hidden=false;tab('incomes');$('incomeForm').scrollIntoView({behavior:'smooth'})});
+ document.querySelectorAll('[data-editcard]').forEach(el=>el.onclick=()=>{let c=state.cards.find(y=>y.id===el.dataset.editcard);if(!c)return;editingCardId=c.id;$('cName').value=c.title;$('cardSubmit').textContent='Salvar alteração';$('cardCancel').hidden=false;tab('cards');$('cardForm').scrollIntoView({behavior:'smooth'})});
+ document.querySelectorAll('[data-delcard]').forEach(el=>el.onclick=()=>{if(confirm('Excluir este cartão? As despesas vinculadas ficam como "Sem cartão".')){state.cards=state.cards.filter(x=>x.id!==el.dataset.delcard);save();render()}});
 }
 function tab(t){activeTab=t;['bills','incomes','cards'].forEach(x=>{$(x+'Panel').hidden=x!==t});document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('active',x.dataset.tab===t))}
 document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>tab(b.dataset.tab));
 $('month').onchange=()=>{monthData();save();render()};
-$('newMonth').onclick=()=>{monthData();save();render();alert('Mês pronto para receber lançamentos.')};
+$('newMonth').onclick=()=>{let next=addMonths(monthKey(),1);$('month').value=next;monthData();save();render()};
 $('bIsInst').onchange=()=>{$('instFields').hidden=!$('bIsInst').checked};
+function uid(p){return p+Date.now()+'_'+Math.random().toString(36).slice(2,8)}
+function clearBillEdit(){editingBillId=null;$('billSubmit').textContent='Adicionar despesa';$('billCancel').hidden=true}
+function clearIncomeEdit(){editingIncomeId=null;$('incomeSubmit').textContent='Adicionar receita';$('incomeCancel').hidden=true}
+function clearCardEdit(){editingCardId=null;$('cardSubmit').textContent='Adicionar cartão';$('cardCancel').hidden=true}
+$('billCancel').onclick=()=>{clearBillEdit();$('billForm').reset();$('instFields').hidden=true;$('bInstCur').value='1'};
+$('incomeCancel').onclick=()=>{clearIncomeEdit();$('incomeForm').reset()};
+$('cardCancel').onclick=()=>{clearCardEdit();$('cardForm').reset()};
 function addMonths(key,n){let parts=key.split('-').map(Number);let d=new Date(parts[0],parts[1]-1+n,1);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')}
 $('billForm').onsubmit=e=>{
  e.preventDefault();
  let v=+$('bValue').value;
  if(v<=0)return;
+ if(editingBillId){let b=monthData().bills.find(x=>x.id===editingBillId);if(b){b.name=$('bName').value.trim();b.value=v;b.day=$('bDay').value?+$('bDay').value:null;b.group=$('bGroup').value||null;}e.target.reset();$('instFields').hidden=true;$('bInstCur').value='1';clearBillEdit();save();render();return;}
  let key=monthKey(), day=$('bDay').value?+$('bDay').value:null;
  let group=$('bGroup').value||null, name=$('bName').value.trim();
  let isInst=$('bIsInst').checked, cur=isInst?+$('bInstCur').value:1, total=isInst?+$('bInstTotal').value:1;
@@ -84,7 +97,7 @@ $('billForm').onsubmit=e=>{
    let target=addMonths(key,part-cur);
    if(!state.months[target])state.months[target]={incomes:[],bills:[]};
    state.months[target].bills.push({
-     id:'b'+Date.now()+'_'+part,
+     id:uid('b')+'_'+part,
      name:name,value:v,day,group,paid:false,
      ...(isInst?{inst:{cur:part,total}}:{})
    });
@@ -95,14 +108,15 @@ $('billForm').onsubmit=e=>{
  save();render();
  if(isInst)alert('Parcelas adicionadas automaticamente aos meses seguintes.');
 };
-$('incomeForm').onsubmit=e=>{e.preventDefault();let d=monthData(),v=+$('iValue').value;if(v<=0)return;d.incomes.push({id:'i'+Date.now(),name:$('iName').value.trim(),value:v,counts:$('iCounts').checked});e.target.reset();save();render()};
-$('cardForm').onsubmit=e=>{e.preventDefault();state.cards.push({id:'c'+Date.now(),title:$('cName').value.trim()});e.target.reset();save();render()};
+$('incomeForm').onsubmit=e=>{e.preventDefault();let d=monthData(),v=+$('iValue').value;if(v<=0)return;if(editingIncomeId){let x=d.incomes.find(y=>y.id===editingIncomeId);if(x){x.name=$('iName').value.trim();x.value=v;x.counts=$('iCounts').checked;}clearIncomeEdit();}else{d.incomes.push({id:uid('i'),name:$('iName').value.trim(),value:v,counts:$('iCounts').checked});}e.target.reset();save();render()};
+$('cardForm').onsubmit=e=>{e.preventDefault();if(editingCardId){let c=state.cards.find(y=>y.id===editingCardId);if(c)c.title=$('cName').value.trim();clearCardEdit();}else{state.cards.push({id:uid('c'),title:$('cName').value.trim()});}e.target.reset();save();render()};
 $('copy').onclick=async()=>{let d=monthData(),k=monthKey(),inc=d.incomes.filter(x=>x.counts).reduce((s,x)=>s+ +x.value,0),exp=d.bills.reduce((s,x)=>s+ +x.value,0);let t=[`RESUMO ${k}`,`Receitas consideradas: ${money(inc)}`,`Despesas: ${money(exp)}`,`Saldo: ${money(inc-exp)}`,'',...d.bills.map(b=>`${b.paid?'[PAGA]':'[EM ABERTO]'} ${b.name}: ${money(b.value)}${b.inst?' ('+b.inst.cur+'/'+b.inst.total+')':''}`)].join('\n');try{await navigator.clipboard.writeText(t);alert('Resumo copiado!')}catch(e){prompt('Copie o resumo:',t)}};
 $('export').onclick=()=>{let blob=new Blob([JSON.stringify(state,null,2)],{type:'application/json'}),a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='backup-controle-financeiro.json';a.click();URL.revokeObjectURL(a.href)};
-$('import').onchange=async e=>{let f=e.target.files[0];if(!f)return;try{let x=JSON.parse(await f.text());if(!x.months||!Array.isArray(x.cards))throw Error();if(confirm('Importar substituirá os dados atuais deste app. Continuar?')){state=x;save();render();alert('Backup importado!')}}catch(err){alert('Arquivo de backup inválido.')}e.target.value=''};
+$('import').onchange=async e=>{let f=e.target.files[0];if(!f)return;try{let x=JSON.parse(await f.text());if(!x.months||!Array.isArray(x.cards))throw Error();if(confirm('Importar substituirá os dados atuais deste app. Continuar?')){state=x;if(!state.months)state.months={};Object.values(state.months).forEach(m=>{if(!m||typeof m!=='object')return;if(!Array.isArray(m.incomes))m.incomes=[];if(!Array.isArray(m.bills))m.bills=[];});let withData=Object.keys(state.months).filter(k=>{let m=state.months[k];return (m.bills&&m.bills.length)||(m.incomes&&m.incomes.length)}).sort();if(withData.length)$('month').value=withData[withData.length-1];save();render();alert('Backup importado!')}}catch(err){alert('Arquivo de backup inválido.')}e.target.value=''};
 let deferredPrompt=null;
 window.addEventListener('beforeinstallprompt', e=>{e.preventDefault();deferredPrompt=e;const b=$('installApp');if(b)b.hidden=false;});
 $('installApp').onclick=async()=>{if(deferredPrompt){deferredPrompt.prompt();await deferredPrompt.userChoice;deferredPrompt=null;$('installApp').hidden=true;}else{alert('Para instalar, abra no Chrome, toque no menu e escolha "Adicionar à tela inicial" ou "Instalar app".');}};
+(function(){let n=new Date(),cur=n.getFullYear()+'-'+String(n.getMonth()+1).padStart(2,'0');$('month').value=cur;})();
 render();
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   window.addEventListener('load', () => {
