@@ -87,13 +87,13 @@ $('billForm').onsubmit=e=>{
  e.preventDefault();
  let v=+$('bValue').value;
  if(v<=0)return;
- if(editingBillId){let b=monthData().bills.find(x=>x.id===editingBillId);if(b){b.name=$('bName').value.trim();b.value=v;b.day=$('bDay').value?+$('bDay').value:null;b.group=$('bGroup').value||null;}e.target.reset();$('instFields').hidden=true;$('bInstCur').value='1';clearBillEdit();save();render();return;}
- let key=monthKey(), day=$('bDay').value?+$('bDay').value:null;
- let group=$('bGroup').value||null, name=$('bName').value.trim();
  let isInst=$('bIsInst').checked, cur=isInst?+$('bInstCur').value:1, total=isInst?+$('bInstTotal').value:1;
  if(isInst && (!Number.isInteger(cur)||!Number.isInteger(total)||cur<1||total<2||cur>total)){
    alert('Confira a parcela atual e o total de parcelas.');return;
  }
+ if(editingBillId){let key=monthKey(),b=monthData().bills.find(x=>x.id===editingBillId),hadInst=false,created=0;if(b){hadInst=!!b.inst;b.name=$('bName').value.trim();b.value=v;b.day=$('bDay').value?+$('bDay').value:null;b.group=$('bGroup').value||null;if(isInst){b.inst={cur,total}}else{delete b.inst}}if(b&&isInst&&!hadInst){for(let part=cur+1;part<=total;part++){let target=addMonths(key,part-cur);if(!state.months[target])state.months[target]={incomes:[],bills:[]};let exists=state.months[target].bills.some(x=>x.name===b.name&&x.group===b.group&&x.inst&&x.inst.cur===part&&x.inst.total===total);if(!exists){state.months[target].bills.push({id:uid('b')+'_'+part,name:b.name,value:v,day:b.day,group:b.group,paid:false,inst:{cur:part,total}});created++}}}e.target.reset();$('instFields').hidden=true;$('bInstCur').value='1';clearBillEdit();save();render();if(created)alert('Parcelas adicionadas automaticamente aos meses seguintes.');return;}
+ let key=monthKey(), day=$('bDay').value?+$('bDay').value:null;
+ let group=$('bGroup').value||null, name=$('bName').value.trim();
  for(let part=cur;part<=total;part++){
    let target=addMonths(key,part-cur);
    if(!state.months[target])state.months[target]={incomes:[],bills:[]};
