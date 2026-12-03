@@ -1,4 +1,4 @@
-const CACHE_NAME = 'controle-financeiro-pwa-v6';
+const CACHE_NAME = 'controle-financeiro-pwa-v7';
 const APP_FILES = [
   './',
   './index.html',
