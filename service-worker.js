@@ -1,16 +1,16 @@
-const CACHE_NAME = 'controle-financeiro-pwa-v4-nomes-ajustados';
+const CACHE_NAME = 'controle-financeiro-pwa-v5';
 const APP_FILES = [
   './',
   './index.html',
   './manifesto.json',
-  './ícone-192.png',
-  './ícone-512.png'
+  './%C3%ADcone-192.png',
+  './%C3%ADcone-512.png'
 ];
 
 self.addEventListener('install', event => {
   event.waitUntil(
     caches.open(CACHE_NAME)
-      .then(cache => cache.addAll(APP_FILES))
+      .then(cache => Promise.allSettled(APP_FILES.map(url => cache.add(url))))
       .then(() => self.skipWaiting())
   );
 });
