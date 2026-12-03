@@ -69,6 +69,7 @@ document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>tab(b.dataset.tab));
 $('month').onchange=()=>{monthData();save();render()};
 $('newMonth').onclick=()=>{monthData();save();render();alert('Mês pronto para receber lançamentos.')};
 $('bIsInst').onchange=()=>{$('instFields').hidden=!$('bIsInst').checked};
+function addMonths(key,n){let parts=key.split('-').map(Number);let d=new Date(parts[0],parts[1]-1+n,1);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')}
 $('billForm').onsubmit=e=>{
  e.preventDefault();
  let v=+$('bValue').value;
