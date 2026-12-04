@@ -59,8 +59,32 @@ if(!Array.isArray(state.investments))state.investments=[];
 if(!state.caixas||typeof state.caixas!=='object')state.caixas={c1:0,c2:0};
 {let mk={fixed:'parcelado',monthly:'fixo',short:'onemonth'},chg=false;(state.investments||[]).forEach(v=>{if(mk[v.kind]){v.kind=mk[v.kind];chg=true}});if(chg)save();}
 Object.values(state.months).forEach(m=>{if(!m||typeof m!=='object')return;if(!Array.isArray(m.incomes))m.incomes=[];if(!Array.isArray(m.bills))m.bills=[];});
+if(!state.cofrinhos||typeof state.cofrinhos!=='object')state.cofrinhos={K:[],L:[]};
+if(!Array.isArray(state.cofrinhos.K))state.cofrinhos.K=[];
+if(!Array.isArray(state.cofrinhos.L))state.cofrinhos.L=[];
+function migrateCofrinhos(){
+  if(state.cofrinhosMigrated)return;
+  state.cofrinhosMigrated=true;
+  let mKey=Object.keys(state.months||{}).sort().reverse().find(k=>{let m=state.months[k];return m&&Array.isArray(m.incomes)&&m.incomes.some(x=>String(x.name||'').trim().toLowerCase()==='renda variável'&&!x.counts)});
+  if(mKey){
+    let m=state.months[mKey],idx=m.incomes.findIndex(x=>String(x.name||'').trim().toLowerCase()==='renda variável'&&!x.counts);
+    let old=m.incomes[idx],total=Math.round(+old.value*100)/100;
+    // depositos que ela informou que estavam no cofrinho L: 40 + 20 + 100 + 20 = 180
+    let lDeps=[40,20,100,20],lSum=180;
+    if(total>=lSum){
+      state.cofrinhos.L=lDeps.map(v=>({id:uid('p'),value:v}));
+      let rest=Math.round((total-lSum)*100)/100;
+      if(rest>0)state.cofrinhos.K=[{id:uid('p'),value:rest,note:'valor que já estava guardado'}];
+    }else{
+      state.cofrinhos.L=[{id:uid('p'),value:total}];
+    }
+    m.incomes.splice(idx,1);
+  }
+  save();
+}
+migrateCofrinhos();
 const $=id=>document.getElementById(id), money=n=>Number(n||0).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
-let activeTab='bills',editingBillId=null,editingIncomeId=null,editingCardId=null,editingInvId=null;let expandedCards=new Set();let lucroOpen=false;
+let activeTab='bills',editingBillId=null,editingIncomeId=null,editingCardId=null,editingInvId=null;let expandedCards=new Set();let lucroOpen=false;let expandedBillDays=new Set();let cofrinhosOpen=false,cofrinhoKOpen=false,cofrinhoLOpen=false;
 function monthKey(){return $('month').value}
 function monthData(){let k=monthKey();if(!state.months[k])state.months[k]={incomes:[],bills:[]};return state.months[k]}
 function save(){localStorage.setItem(STORAGE,JSON.stringify(state))}
@@ -72,17 +96,45 @@ function invProfit(v){return Math.round(+v.amount*(+v.rate||0))/100}
 function invPaid(v){if(v.kind!=='parcelado')return 0;let t=new Date();t.setHours(0,0,0,0);let paid=0;for(let k=1;k<=+v.term;k++){let mk=addMonths(v.start,k-1),y=+mk.slice(0,4),m=+mk.slice(5,7)-1,dim=new Date(y,m+1,0).getDate(),d=new Date(y,m,Math.min(v.day||1,dim));if(d<=t)paid++;else break}return paid}
 function invStill(v){let t=new Date();t.setHours(0,0,0,0);if(v.kind==='parcelado'){if(!+v.term)return v.amount;return Math.round(v.amount/v.term*(v.term-invPaid(v))*100)/100}if(v.kind==='onemonth'){let mk=addMonths(v.start,1),y=+mk.slice(0,4),m=+mk.slice(5,7)-1,dim=new Date(y,m+1,0).getDate(),d=new Date(y,m,Math.min(v.day||1,dim));return d>t?v.amount:0}if(v.end){let cur=t.getFullYear()+'-'+String(t.getMonth()+1).padStart(2,'0');return cur<=v.end?v.amount:0}return v.amount}
 function invYields(key){let out=[];(state.investments||[]).forEach(v=>{let p=invProfit(v),n=monthsBetween(v.start,key);if(n<0)return;if(v.kind==='parcelado'){if(n<(+v.term||0))out.push({id:'inv_'+v.id,name:v.name,value:p,inv:v,prog:(n+1)+'/'+v.term})}else if(v.kind==='onemonth'){if(n===1)out.push({id:'inv_'+v.id,name:v.name,value:p,inv:v,prog:'único'})}else{if(!v.end||key<=v.end)out.push({id:'inv_'+v.id,name:v.name,value:p,inv:v,prog:'todo mês'})}});return out}
+function billItemHTML(b){return `<div class="item"><input class="check" type="checkbox" data-paid="${esc(b.id)}" ${b.paid?'checked':''} title="Marcar como paga"><div class="itemMain"><div class="itemName">${esc(b.name)}${b.inst?` <span class="pill">${b.inst.cur}/${b.inst.total}</span>`:''}</div><div class="meta">${b.day?'Vencimento dia '+b.day+' · ':''}${esc(cardName(b.group))}</div></div><div class="amount">${money(b.value)}</div><button class="soft tiny" data-editbill="${esc(b.id)}">Editar</button><button class="danger tiny" data-delbill="${esc(b.id)}">Excluir</button></div>`}
+function billGroupsHTML(d){
+  if(!d.bills.length)return '<div class="empty">Nenhuma despesa cadastrada neste mês.</div>';
+  let groups={};
+  d.bills.forEach(b=>{let k=b.day?('d'+b.day):'nodate';(groups[k]=groups[k]||[]).push(b)});
+  let keys=Object.keys(groups).sort((a,b)=>{if(a==='nodate')return 1;if(b==='nodate')return -1;return (+a.slice(1))-(+b.slice(1))});
+  return keys.map(k=>{
+    let bills=groups[k],sum=bills.reduce((s,b)=>s+ +b.value,0);
+    let label=k==='nodate'?'Sem dia de vencimento':'Dia '+k.slice(1);
+    let open=expandedBillDays.has(k);
+    let sub=open?`<div style="margin-top:8px;border-top:1px solid var(--line);padding-top:4px">${bills.map(billItemHTML).join('')}</div>`:'';
+    return `<div class="item" style="flex-wrap:wrap"><div class="itemMain"><div class="itemName">${label}</div><div class="meta">${money(sum)}${bills.length?` · ${bills.length} ${bills.length===1?'conta':'contas'}`:''}</div></div><button class="soft tiny" data-togglebillday="${k}">${open?'Ocultar':'Ver contas'}</button><div style="flex-basis:100%">${sub}</div></div>`;
+  }).join('');
+}
+function cofrinhoTotal(list){return (list||[]).reduce((s,p)=>s+ +p.value,0)}
+function cofrinhosBlockHTML(){
+  let cK=cofrinhoTotal(state.cofrinhos.K),cL=cofrinhoTotal(state.cofrinhos.L),cTot=cK+cL;
+  let rows=(list,key)=>list.map(p=>`<div style="display:flex;justify-content:space-between;gap:8px;padding:7px 0;font-size:.88rem"><span>${money(p.value)}${p.note?` <span class="pill">${esc(p.note)}</span>`:''}</span><button class="danger tiny" data-delcof="${key}:${esc(p.id)}">Excluir</button></div>`).join('');
+  let add=(key)=>`<div style="display:flex;gap:8px;padding:7px 0"><input type="number" min="0.01" step="0.01" placeholder="Valor que entrou" data-cofinput="${key}" style="flex:1"><button class="primary tiny" data-addcof="${key}">Adicionar</button></div>`;
+  let inner=cofrinhosOpen?`<div style="margin-top:8px;border-top:1px solid var(--line);padding-top:4px">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:9px 0"><span><b>Cofrinho K</b> <span class="muted">· ${money(cK)}</span></span><button class="soft tiny" data-togglecofk>${cofrinhoKOpen?'Ocultar':'Ver valores'}</button></div>
+    ${cofrinhoKOpen?`<div style="border-top:1px solid var(--line);padding-top:4px">${rows(state.cofrinhos.K,'K')||'<div class="muted" style="font-size:.85rem;padding:6px 0">Nenhum valor guardado ainda.</div>'}${add('K')}</div>`:''}
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:9px 0"><span><b>Cofrinho L</b> <span class="muted">· ${money(cL)}</span></span><button class="soft tiny" data-togglecofl>${cofrinhoLOpen?'Ocultar':'Ver valores'}</button></div>
+    ${cofrinhoLOpen?`<div style="border-top:1px solid var(--line);padding-top:4px">${rows(state.cofrinhos.L,'L')||'<div class="muted" style="font-size:.85rem;padding:6px 0">Nenhum valor guardado ainda.</div>'}${add('L')}</div>`:''}
+  </div>`:'';
+  return `<div class="item" style="flex-wrap:wrap"><div class="itemMain"><div class="itemName">Renda variável <span class="pill">Reserva / não conta</span></div><div class="meta">Cofrinhos · para pagar as contas, principalmente as do dia 19</div></div><div class="amount">${money(cTot)}</div><button class="soft tiny" data-togglecof>${cofrinhosOpen?'Ocultar cofrinhos':'Ver cofrinhos'}</button><div style="flex-basis:100%">${inner}</div></div>`;
+}
 function render(){
  let d=monthData(),income=d.incomes.reduce((s,x)=>s+(x.counts?+x.value:0),0),expense=d.bills.reduce((s,x)=>s+(+x.value),0),open=d.bills.filter(x=>!x.paid).reduce((s,x)=>s+(+x.value),0);let yields=invYields(monthKey());income+=yields.reduce((s,y)=>s+y.value,0);
  $('balance').textContent=money(income-expense);$('incomeTotal').textContent=money(income);$('expenseTotal').textContent=money(expense);$('openTotal').textContent=money(open);
  $('billCount').textContent=d.bills.length+' itens';
  $('bGroup').innerHTML='<option value="">Sem cartão / conta fixa</option>'+state.cards.map(c=>`<option value="${esc(c.id)}">${esc(c.title)}</option>`).join('');
- $('billList').innerHTML=d.bills.length?d.bills.map(b=>`<div class="item"><input class="check" type="checkbox" data-paid="${esc(b.id)}" ${b.paid?'checked':''} title="Marcar como paga"><div class="itemMain"><div class="itemName">${esc(b.name)}${b.inst?` <span class="pill">${b.inst.cur}/${b.inst.total}</span>`:''}</div><div class="meta">${b.day?'Vencimento dia '+b.day+' · ':''}${esc(cardName(b.group))}</div></div><div class="amount">${money(b.value)}</div><button class="soft tiny" data-editbill="${esc(b.id)}">Editar</button><button class="danger tiny" data-delbill="${esc(b.id)}">Excluir</button></div>`).join(''):'<div class="empty">Nenhuma despesa cadastrada neste mês.</div>';
+ $('billList').innerHTML=billGroupsHTML(d);
  let iRows=d.incomes.map(x=>`<div class="item"><div class="itemMain"><div class="itemName">${esc(x.name)} ${x.counts?'<span class="pill paid">Conta no saldo</span>':'<span class="pill">Reserva / não conta</span>'}</div></div><div class="amount">${money(x.value)}</div><button class="soft tiny" data-editincome="${esc(x.id)}">Editar</button><button class="danger tiny" data-delincome="${esc(x.id)}">Excluir</button></div>`).join('');
  let yTotal=yields.reduce((s,y)=>s+y.value,0);
  let yRows=yields.map(y=>`<div style="display:flex;justify-content:space-between;gap:8px;padding:7px 0;font-size:.88rem"><span>${esc(y.name)}${y.prog?` <span class="pill">${y.prog}</span>`:''}${y.inv&&y.inv.day?` · dia ${y.inv.day}`:''}</span><b style="white-space:nowrap">${money(y.value)}</b></div>`).join('');
  let yBlock=yields.length?`<div class="item" style="flex-wrap:wrap"><div class="itemMain"><div class="itemName">Lucro <span class="pill paid">Automático</span></div><div class="meta">Rendimento dos investimentos · conta no saldo</div></div><div class="amount">${money(yTotal)}</div><button class="soft tiny" data-togglelucro>${lucroOpen?'Ocultar lucros':'Ver lucros'}</button><div style="flex-basis:100%">${lucroOpen?`<div style="margin-top:8px;border-top:1px solid var(--line);padding-top:4px">${yRows}</div>`:''}</div></div>`:'';
- $('incomeList').innerHTML=(iRows||yBlock)?iRows+yBlock:'<div class="empty">Nenhuma receita cadastrada.</div>';
+ let cBlock=cofrinhosBlockHTML();
+ $('incomeList').innerHTML=(iRows||yBlock||cBlock)?iRows+cBlock+yBlock:'<div class="empty">Nenhuma receita cadastrada.</div>';
  $('cardList').innerHTML=state.cards.map(c=>{let bills=d.bills.filter(b=>b.group===c.id);let sum=bills.reduce((s,b)=>s+ +b.value,0);let open=expandedCards.has(c.id);let sub=open?`<div style="margin-top:8px;border-top:1px solid var(--line);padding-top:4px">${bills.length?bills.map(b=>`<div style="display:flex;justify-content:space-between;gap:8px;padding:7px 0;font-size:.88rem"><span>${esc(b.name)}${b.inst?` <span class="pill">${b.inst.cur}/${b.inst.total}</span>`:''}${b.day?` · dia ${b.day}`:''} ${b.paid?'<span class="pill paid">Paga</span>':'<span class="pill pending">Em aberto</span>'}</span><b style="white-space:nowrap">${money(b.value)}</b></div>`).join(''):'<div class="muted" style="font-size:.85rem;padding:6px 0">Nenhuma despesa neste cartão neste mês.</div>'}</div>`:'';return `<div class="item" style="flex-wrap:wrap"><div class="itemMain"><div class="itemName">${esc(c.title)}</div><div class="meta">Despesas neste mês: ${money(sum)}${bills.length?` · ${bills.length} ${bills.length===1?'conta':'contas'}`:''}</div></div><button class="soft tiny" data-togglecard="${esc(c.id)}">${open?'Ocultar contas':'Ver contas'}</button><button class="soft tiny" data-editcard="${esc(c.id)}">Editar</button><button class="danger tiny" data-delcard="${esc(c.id)}">Excluir</button><div style="flex-basis:100%">${sub}</div></div>`}).join('');
  let invTot=(state.investments||[]).reduce((s,v)=>s+invStill(v),0),c1v=+((state.caixas||{}).c1||0),c2v=+((state.caixas||{}).c2||0);
  if(document.activeElement!==$('c1'))$('c1').value=c1v||'';
@@ -101,6 +153,12 @@ function render(){
  document.querySelectorAll('[data-delinv]').forEach(el=>el.onclick=()=>{if(el.dataset.armed){state.investments=state.investments.filter(x=>x.id!==el.dataset.delinv);save();render()}else{el.dataset.armed='1';el.textContent='Confirmar?';setTimeout(()=>{if(el.isConnected){el.textContent='Excluir';delete el.dataset.armed}},4000)}});
  document.querySelectorAll('[data-endinv]').forEach(el=>el.onclick=()=>{let v=state.investments.find(x=>x.id===el.dataset.endinv);if(!v)return;if(v.end)delete v.end;else v.end=monthKey();save();render()});
  document.querySelectorAll('[data-togglelucro]').forEach(el=>el.onclick=()=>{lucroOpen=!lucroOpen;render()});
+ document.querySelectorAll('[data-togglebillday]').forEach(el=>el.onclick=()=>{let k=el.dataset.togglebillday;if(expandedBillDays.has(k))expandedBillDays.delete(k);else expandedBillDays.add(k);render()});
+ document.querySelectorAll('[data-togglecof]').forEach(el=>el.onclick=()=>{cofrinhosOpen=!cofrinhosOpen;render()});
+ document.querySelectorAll('[data-togglecofk]').forEach(el=>el.onclick=()=>{cofrinhoKOpen=!cofrinhoKOpen;render()});
+ document.querySelectorAll('[data-togglecofl]').forEach(el=>el.onclick=()=>{cofrinhoLOpen=!cofrinhoLOpen;render()});
+ document.querySelectorAll('[data-addcof]').forEach(el=>el.onclick=()=>{let key=el.dataset.addcof;let inp=document.querySelector(`[data-cofinput="${key}"]`);let v=inp?+inp.value:0;if(v>0){state.cofrinhos[key].push({id:uid('p'),value:Math.round(v*100)/100});save();render()}});
+ document.querySelectorAll('[data-delcof]').forEach(el=>el.onclick=()=>{if(el.dataset.armed){let parts=el.dataset.delcof.split(':');state.cofrinhos[parts[0]]=state.cofrinhos[parts[0]].filter(p=>p.id!==parts[1]);save();render()}else{el.dataset.armed='1';el.textContent='Confirmar?';setTimeout(()=>{if(el.isConnected){el.textContent='Excluir';delete el.dataset.armed}},4000)}});
 }
 function tab(t){activeTab=t;['bills','incomes','cards','investments'].forEach(x=>{$(x+'Panel').hidden=x!==t});document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('active',x.dataset.tab===t))}
 document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>tab(b.dataset.tab));
@@ -134,7 +192,7 @@ $('billForm').onsubmit=e=>{
  if(isInst && (!Number.isInteger(cur)||!Number.isInteger(total)||cur<1||total<2||cur>total)){
    alert('Confira a parcela atual e o total de parcelas.');return;
  }
- if(editingBillId){let key=monthKey(),b=monthData().bills.find(x=>x.id===editingBillId),hadInst=false,created=0;if(b){hadInst=!!b.inst;b.name=$('bName').value.trim();b.value=v;b.day=$('bDay').value?+$('bDay').value:null;b.group=$('bGroup').value||null;if(isInst){b.inst={cur,total}}else{delete b.inst}}if(b&&isInst&&!hadInst){for(let part=cur+1;part<=total;part++){let target=addMonths(key,part-cur);if(!state.months[target])state.months[target]={incomes:[],bills:[]};let exists=state.months[target].bills.some(x=>x.name===b.name&&x.group===b.group&&x.inst&&x.inst.cur===part&&x.inst.total===total);if(!exists){state.months[target].bills.push({id:uid('b')+'_'+part,name:b.name,value:v,day:b.day,group:b.group,paid:false,inst:{cur:part,total}});created++}}}e.target.reset();$('instFields').hidden=true;$('bInstCur').value='1';clearBillEdit();save();render();if(created)alert('Parcelas adicionadas automaticamente aos meses seguintes.');return;}
+ if(editingBillId){let key=monthKey(),b=monthData().bills.find(x=>x.id===editingBillId),hadInst=false,created=0;if(b){hadInst=!!b.inst;b.name=$('bName').value.trim();b.value=v;b.day=$('bDay').value?+$('bDay').value:null;b.group=$('bGroup').value||null;if(isInst){b.inst={cur,total}}else{delete b.inst}}if(b&&isInst&&!hadInst){for(let part=cur+1;part<=total;part++){let target=addMonths(key,part-cur);if(!state.months[target])state.months[target]={incomes:[],bills:[]};let exists=state.months[target].bills.some(x=>x.name===b.name&&x.group===b.group&&x.inst&&x.inst.cur===part&&x.inst.total===total);if(!exists){state.months[target].bills.push({id:uid('b')+'_'+part,name:b.name,value:v,day:b.day,group:b.group,paid:false,inst:{cur:part,total}});created++}}}e.target.reset();$('instFields').hidden=true;$('bInstCur').value='1';expandedBillDays.add($('bDay').value?('d'+$('bDay').value):'nodate');clearBillEdit();save();render();if(created)alert('Parcelas adicionadas automaticamente aos meses seguintes.');return;}
  let key=monthKey(), day=$('bDay').value?+$('bDay').value:null;
  let group=$('bGroup').value||null, name=$('bName').value.trim();
  for(let part=cur;part<=total;part++){
@@ -149,14 +207,14 @@ $('billForm').onsubmit=e=>{
  e.target.reset();
  $('instFields').hidden=true;
  $('bInstCur').value='1';
- save();render();setDrawer('billFormWrap','billAddToggle','＋ Adicionar despesa',false);
+ expandedBillDays.add(day?('d'+day):'nodate');save();render();setDrawer('billFormWrap','billAddToggle','＋ Adicionar despesa',false);
  if(isInst)alert('Parcelas adicionadas automaticamente aos meses seguintes.');
 };
 $('incomeForm').onsubmit=e=>{e.preventDefault();let d=monthData(),v=+$('iValue').value;if(v<=0)return;if(editingIncomeId){let x=d.incomes.find(y=>y.id===editingIncomeId);if(x){x.name=$('iName').value.trim();x.value=v;x.counts=$('iCounts').checked;}clearIncomeEdit();}else{d.incomes.push({id:uid('i'),name:$('iName').value.trim(),value:v,counts:$('iCounts').checked});}e.target.reset();save();render();setDrawer('incomeFormWrap','incomeAddToggle','＋ Adicionar receita',false)};
 $('cardForm').onsubmit=e=>{e.preventDefault();if(editingCardId){let c=state.cards.find(y=>y.id===editingCardId);if(c)c.title=$('cName').value.trim();clearCardEdit();}else{state.cards.push({id:uid('c'),title:$('cName').value.trim()});}e.target.reset();save();render();setDrawer('cardFormWrap','cardAddToggle','＋ Adicionar cartão',false)};
-$('copy').onclick=async()=>{let d=monthData(),k=monthKey(),inc=d.incomes.filter(x=>x.counts).reduce((s,x)=>s+ +x.value,0),exp=d.bills.reduce((s,x)=>s+ +x.value,0);let yields=invYields(k);inc+=yields.reduce((s,y)=>s+y.value,0);let t=[`RESUMO ${k}`,`Receitas consideradas: ${money(inc)}`,`Despesas: ${money(exp)}`,`Saldo: ${money(inc-exp)}`,'',...yields.map(y=>`[LUCRO] ${y.name}: ${money(y.value)}${y.prog?' ('+y.prog+')':''}`),...d.bills.map(b=>`${b.paid?'[PAGA]':'[EM ABERTO]'} ${b.name}: ${money(b.value)}${b.inst?' ('+b.inst.cur+'/'+b.inst.total+')':''}`)].join('\n');try{await navigator.clipboard.writeText(t);alert('Resumo copiado!')}catch(e){prompt('Copie o resumo:',t)}};
+$('copy').onclick=async()=>{let d=monthData(),k=monthKey(),inc=d.incomes.filter(x=>x.counts).reduce((s,x)=>s+ +x.value,0),exp=d.bills.reduce((s,x)=>s+ +x.value,0);let yields=invYields(k);inc+=yields.reduce((s,y)=>s+y.value,0);let t=[`RESUMO ${k}`,`Receitas consideradas: ${money(inc)}`,`Despesas: ${money(exp)}`,`Saldo: ${money(inc-exp)}`,'',...yields.map(y=>`[LUCRO] ${y.name}: ${money(y.value)}${y.prog?' ('+y.prog+')':''}`),`Cofrinhos (reserva): K ${money((state.cofrinhos.K||[]).reduce((s,p)=>s+ +p.value,0))} · L ${money((state.cofrinhos.L||[]).reduce((s,p)=>s+ +p.value,0))}`,...d.bills.map(b=>`${b.paid?'[PAGA]':'[EM ABERTO]'} ${b.name}: ${money(b.value)}${b.inst?' ('+b.inst.cur+'/'+b.inst.total+')':''}`)].join('\n');try{await navigator.clipboard.writeText(t);alert('Resumo copiado!')}catch(e){prompt('Copie o resumo:',t)}};
 $('export').onclick=()=>{let blob=new Blob([JSON.stringify(state,null,2)],{type:'application/json'}),a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='backup-controle-financeiro.json';a.click();URL.revokeObjectURL(a.href)};
-$('import').onchange=async e=>{let f=e.target.files[0];if(!f)return;try{let x=JSON.parse(await f.text());if(!x.months||!Array.isArray(x.cards))throw Error();if(confirm('Importar substituirá os dados atuais deste app. Continuar?')){state=x;if(!state.months)state.months={};if(!Array.isArray(state.investments))state.investments=[];if(!state.caixas||typeof state.caixas!=='object')state.caixas={c1:0,c2:0};Object.values(state.months).forEach(m=>{if(!m||typeof m!=='object')return;if(!Array.isArray(m.incomes))m.incomes=[];if(!Array.isArray(m.bills))m.bills=[];});let withData=Object.keys(state.months).filter(k=>{let m=state.months[k];return (m.bills&&m.bills.length)||(m.incomes&&m.incomes.length)}).sort();if(withData.length)$('month').value=withData[withData.length-1];save();render();alert('Backup importado!')}}catch(err){alert('Arquivo de backup inválido.')}e.target.value=''};
+$('import').onchange=async e=>{let f=e.target.files[0];if(!f)return;try{let x=JSON.parse(await f.text());if(!x.months||!Array.isArray(x.cards))throw Error();if(confirm('Importar substituirá os dados atuais deste app. Continuar?')){state=x;if(!state.months)state.months={};if(!Array.isArray(state.investments))state.investments=[];if(!state.caixas||typeof state.caixas!=='object')state.caixas={c1:0,c2:0};if(!state.cofrinhos||typeof state.cofrinhos!=='object')state.cofrinhos={K:[],L:[]};if(!Array.isArray(state.cofrinhos.K))state.cofrinhos.K=[];if(!Array.isArray(state.cofrinhos.L))state.cofrinhos.L=[];migrateCofrinhos();Object.values(state.months).forEach(m=>{if(!m||typeof m!=='object')return;if(!Array.isArray(m.incomes))m.incomes=[];if(!Array.isArray(m.bills))m.bills=[];});let withData=Object.keys(state.months).filter(k=>{let m=state.months[k];return (m.bills&&m.bills.length)||(m.incomes&&m.incomes.length)}).sort();if(withData.length)$('month').value=withData[withData.length-1];save();render();alert('Backup importado!')}}catch(err){alert('Arquivo de backup inválido.')}e.target.value=''};
 let deferredPrompt=null;
 window.addEventListener('beforeinstallprompt', e=>{e.preventDefault();deferredPrompt=e;const b=$('installApp');if(b)b.hidden=false;});
 $('installApp').onclick=async()=>{if(deferredPrompt){deferredPrompt.prompt();await deferredPrompt.userChoice;deferredPrompt=null;$('installApp').hidden=true;}else{alert('Para instalar, abra no Chrome, toque no menu e escolha "Adicionar à tela inicial" ou "Instalar app".');}};
