@@ -16,12 +16,12 @@ button{border:0;border-radius:10px;padding:11px 14px;font:650 .9rem system-ui;cu
 .tabs{display:flex;gap:7px;overflow:auto;padding:3px 0 8px}.tab{white-space:nowrap;background:#1e3327;color:#bcd8c2}.tab.active{background:var(--green);color:white}
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}.grid.caixas{grid-template-columns:1fr 1fr}.full{grid-column:1/-1}.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:13px}
 .item{display:flex;align-items:center;gap:10px;padding:12px 0;border-bottom:1px solid var(--line)}.item:last-child{border-bottom:0}.itemMain{flex:1;min-width:0}.itemName{font-weight:700}.meta{color:var(--muted);font-size:.79rem;margin-top:3px}.amount{font-weight:750;white-space:nowrap}.pill{display:inline-block;border-radius:99px;padding:3px 8px;font-size:.72rem;background:#243528;color:#bcd8c2;margin-left:5px}button.pill{border:0;cursor:pointer;font-family:inherit}.paid{background:var(--green);color:#fff}.pending{background:#3a2f10;color:#e8b34b}.empty{padding:20px;text-align:center;color:var(--muted)}
-.check{accent-color:var(--green);width:18px;height:18px}.iconBtn{width:37px;height:37px;padding:0;display:inline-flex;align-items:center;justify-content:center;border-radius:11px;flex:none}.iconBtn svg{width:20px;height:20px}.iconMuted{color:var(--muted)}.invHead{display:flex;align-items:center;gap:7px}.invHead .itemName{flex:1;min-width:0}.invPay{margin-top:8px;border-top:1px solid var(--line);padding-top:4px}.invPayRow{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:7px 0;font-size:.9rem}.invPay .pill{font-size:.78rem;padding:5px 11px;margin-left:8px}.notice{font-size:.8rem;color:var(--muted);line-height:1.45}
+.check{accent-color:var(--green);width:18px;height:18px}.iconBtn{width:37px;height:37px;padding:0;display:inline-flex;align-items:center;justify-content:center;border-radius:11px;flex:none}.iconBtn svg{width:20px;height:20px}.iconMuted{color:var(--muted)}.invHead{display:flex;align-items:center;gap:7px}.invHead .itemName{flex:1;min-width:0}.invPay{margin-top:8px;border-top:1px solid var(--line);padding-top:4px}.invPayRow{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:7px 0;font-size:.9rem}.invPay .pill{font-size:.78rem;padding:5px 11px;margin-left:8px}.monthBar{display:flex;align-items:center;justify-content:space-between;gap:12px}.monthLabel{font-weight:700}.monthNav{display:flex;align-items:center;gap:8px;position:relative}.monthName{background:none;color:var(--ink);font-weight:800;font-size:1rem;padding:8px 2px;min-width:86px;text-align:center}.monthHidden{position:absolute;opacity:0;pointer-events:none;width:1px;height:1px;padding:0;border:0}.notice{font-size:.8rem;color:var(--muted);line-height:1.45}
 @media(max-width:560px){.stats{grid-template-columns:1fr 1fr}.stats .stat:last-child{grid-column:1/-1}.grid{grid-template-columns:1fr}.full{grid-column:auto}main{padding:16px 11px 35px}.heroTotal{font-size:1.8rem}}
 </style></head>
 <body><main>
 <header><div><h1>💰 Meu Controle Financeiro</h1><div class="muted">Receitas, despesas, cartões, parcelas e investimentos</div></div><span>📊</span></header>
-<section class="card"><div class="grid"><div><label for="month">Mês de referência</label><input type="month" id="month" value="2026-11"></div><div style="display:flex;align-items:end"><button class="soft" id="newMonth" style="width:100%">＋ Criar mês</button></div></div></section>
+<section class="card"><div class="monthBar"><span class="monthLabel">Mês de referência</span><div class="monthNav"><button class="soft iconBtn" id="prevMonth" title="Mês anterior" aria-label="Mês anterior"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m14.5 5.5-6.5 6.5 6.5 6.5"/></svg></button><button class="monthName" id="monthName" title="Escolher mês">dez/2026</button><button class="soft iconBtn" id="nextMonth" title="Próximo mês" aria-label="Próximo mês"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m9.5 5.5 6.5 6.5-6.5 6.5"/></svg></button><input type="month" id="month" value="2026-11" class="monthHidden" aria-hidden="true" tabindex="-1"></div></div></section>
 <section class="card hero"><div class="muted">Saldo previsto do mês (receitas consideradas − despesas)</div><div class="heroTotal" id="balance">R$ 0,00</div><div class="stats"><div class="stat"><span class="muted">Receitas consideradas</span><b id="incomeTotal">R$ 0,00</b></div><div class="stat"><span class="muted">Despesas</span><b id="expenseTotal">R$ 0,00</b></div><div class="stat"><span class="muted">Em aberto</span><b id="openTotal">R$ 0,00</b></div></div></section>
 <nav class="tabs"><button class="tab active" data-tab="bills">Despesas</button><button class="tab" data-tab="incomes">Receitas</button><button class="tab" data-tab="cards">Cartões</button><button class="tab" data-tab="investments">Investimentos</button></nav>
 <section id="billsPanel" class="card"><div style="display:flex;justify-content:space-between;align-items:center"><h2>Despesas do mês</h2><span class="muted" id="billCount"></span></div><div id="billList"></div>
@@ -92,6 +92,8 @@ function save(){localStorage.setItem(STORAGE,JSON.stringify(state))}
 function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function cardName(id){return state.cards.find(c=>c.id===id)?.title||'Sem cartão / conta fixa'}
 function fmtMonth(k){let p=String(k||'').split('-');return p.length===2?p[1]+'/'+p[0]:k}
+const MONTHS_SHORT=['jan','fev','mar','abr','mai','jun','jul','ago','set','out','nov','dez'];
+function monthShort(k){let p=String(k||'').split('-');return p.length===2?MONTHS_SHORT[+p[1]-1]+'/'+p[0]:k}
 function monthsBetween(a,b){let p=String(a).split('-').map(Number),q=String(b).split('-').map(Number);return (q[0]-p[0])*12+(q[1]-p[1])}
 function invProfit(v){return Math.round(+v.amount*(+v.rate||0))/100}
 function refDate(){let k=monthKey(),n=new Date();n.setHours(0,0,0,0);let cur=n.getFullYear()+'-'+String(n.getMonth()+1).padStart(2,'0');if(k===cur)return n;let p=k.split('-').map(Number);if(k<cur)return new Date(p[0],p[1],0);return new Date(p[0],p[1]-1,1)}
@@ -132,6 +134,7 @@ function cofrinhosBlockHTML(){
   return `<div class="item" style="flex-wrap:wrap"><div class="itemMain"><div class="itemName">Renda variável <button class="pill ${counts?'paid':''}" data-togglecofcounts>${counts?'Conta no saldo':'Reserva'}</button></div><div class="meta">Cofrinhos K e L</div></div><div class="amount">${money(cTot)}</div><button class="soft tiny" data-togglecof>${cofrinhosOpen?'Ocultar cofrinhos':'Ver cofrinhos'}</button><div style="flex-basis:100%">${inner}</div></div>`;
 }
 function render(){
+ $('monthName').textContent=monthShort(monthKey());
  let d=monthData(),income=d.incomes.reduce((s,x)=>s+(x.counts?+x.value:0),0),expense=d.bills.reduce((s,x)=>s+(+x.value),0),open=d.bills.filter(x=>!x.paid).reduce((s,x)=>s+(+x.value),0);let yields=invYields(monthKey());income+=yields.reduce((s,y)=>s+y.value,0);if(state.cofrinhos.counts)income+=cofrinhoTotal(state.cofrinhos.K)+cofrinhoTotal(state.cofrinhos.L);
  $('balance').textContent=money(income-expense);$('incomeTotal').textContent=money(income);$('expenseTotal').textContent=money(expense);$('openTotal').textContent=money(open);
  $('billCount').textContent=d.bills.length+' itens';
@@ -175,7 +178,10 @@ document.querySelectorAll('[data-toggleinvpaid]').forEach(el=>el.onclick=()=>{le
 function tab(t){activeTab=t;['bills','incomes','cards','investments'].forEach(x=>{$(x+'Panel').hidden=x!==t});document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('active',x.dataset.tab===t))}
 document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>tab(b.dataset.tab));
 $('month').onchange=()=>{monthData();save();render()};
-$('newMonth').onclick=()=>{let next=addMonths(monthKey(),1);$('month').value=next;monthData();save();render()};
+function goMonth(n){$('month').value=addMonths(monthKey(),n);monthData();save();render()}
+$('prevMonth').onclick=()=>goMonth(-1);
+$('nextMonth').onclick=()=>goMonth(1);
+$('monthName').onclick=()=>{let inp=$('month');if(inp.showPicker){try{inp.showPicker();return}catch(e){}}inp.focus();inp.click()};
 $('bIsInst').onchange=()=>{$('instFields').hidden=!$('bIsInst').checked};
 function uid(p){return p+Date.now()+'_'+Math.random().toString(36).slice(2,8)}
 function clearBillEdit(){editingBillId=null;$('billSubmit').textContent='Adicionar despesa';$('billCancel').hidden=true;setDrawer('billFormWrap','billAddToggle','＋ Adicionar despesa',false)}
